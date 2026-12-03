@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   CheckCircle2,
   Download,
+  KeyRound,
   Play,
   ShieldAlert,
   Sparkles,
@@ -32,13 +33,18 @@ import {
 } from '../components/ui/CommonUI';
 
 /* =========================================================================
-   1. ADMIN OVERVIEW DASHBOARD
+   1. ADMIN OVERVIEW DASHBOARD & SECURITY PASSWORD ROTATION
    ========================================================================= */
 
 export const AdminDashboardPage: React.FC = () => {
+  const { showToast } = useAuth();
   const [data, setData] = useState<Awaited<ReturnType<typeof apiClient.adminGetAnalyticsOverview>> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  const [currPw, setCurrPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
 
   useEffect(() => {
     apiClient
@@ -47,6 +53,21 @@ export const AdminDashboardPage: React.FC = () => {
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load admin overview.'))
       .finally(() => setLoading(false));
   }, []);
+
+  const handleAdminPasswordRotate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwBusy(true);
+    try {
+      await apiClient.changePassword(currPw, newPw);
+      setCurrPw('');
+      setNewPw('');
+      showToast('Administrator password rotated securely.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Password rotation failed.', 'error');
+    } finally {
+      setPwBusy(false);
+    }
+  };
 
   return (
     <PortalLayout title="Admin Command Centre">
@@ -81,7 +102,7 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid-3">
+          <div className="grid-3" style={{ marginBottom: 22 }}>
             <div className="card">
               <h3>Supplier KYC Queue</h3>
               <p className="text-sm text-muted">Audit uploaded ISO, CE, UL, and tax licenses in Drive Vault.</p>
@@ -100,6 +121,42 @@ export const AdminDashboardPage: React.FC = () => {
               <Link to="/admin/automation" className="btn btn-outline btn-sm">Automation Centre →</Link>
             </div>
           </div>
+
+          <form className="card" onSubmit={handleAdminPasswordRotate} style={{ maxWidth: 560 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+              <KeyRound size={18} color="var(--brand-primary)" />
+              <h3 style={{ margin: 0 }}>Administrator Password Rotation</h3>
+            </div>
+            <p className="text-xs text-muted">
+              Rotate the initial setup password immediately after first login and periodically thereafter.
+            </p>
+            <div className="grid-2">
+              <div className="form-group">
+                <label className="form-label">Current Password</label>
+                <input
+                  type="password"
+                  className="input"
+                  required
+                  value={currPw}
+                  onChange={(e) => setCurrPw(e.target.value)}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">New Strong Password</label>
+                <input
+                  type="password"
+                  className="input"
+                  required
+                  minLength={8}
+                  value={newPw}
+                  onChange={(e) => setNewPw(e.target.value)}
+                />
+              </div>
+            </div>
+            <button type="submit" className="btn btn-secondary btn-sm" disabled={pwBusy}>
+              {pwBusy ? 'Updating...' : 'Rotate Admin Password'}
+            </button>
+          </form>
         </>
       )}
     </PortalLayout>
@@ -136,7 +193,7 @@ export const AdminVerificationPage: React.FC = () => {
   const handleReviewDoc = async (
     docId: string,
     reviewStatus: 'APPROVED' | 'REJECTED',
-    orgVerificationStatus?: 'VERIFIED' | 'REJECTED'
+    orgVerificationStatus?: 'VERIFIED' | 'REJECTED' | 'REVIEW_REQUIRED'
   ) => {
     setBusy(true);
     try {
@@ -152,6 +209,15 @@ export const AdminVerificationPage: React.FC = () => {
       showToast(err instanceof Error ? err.message : 'Review failed.', 'error');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleInspectDoc = async (driveFileId: string) => {
+    try {
+      const f = await apiClient.getAuthorizedFile(driveFileId, 'KYC_DOC');
+      downloadBase64File(f.fileName, f.mimeType, f.base64Data);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to open compliance file.', 'error');
     }
   };
 
@@ -212,10 +278,7 @@ export const AdminVerificationPage: React.FC = () => {
                             <button
                               type="button"
                               className="btn btn-outline btn-sm"
-                              onClick={async () => {
-                                const f = await apiClient.getAuthorizedFile(d.driveFileId, 'KYC_DOC');
-                                downloadBase64File(f.fileName, f.mimeType, f.base64Data);
-                              }}
+                              onClick={() => handleInspectDoc(d.driveFileId)}
                             >
                               <Download size={13} /> Open
                             </button>
@@ -232,11 +295,19 @@ export const AdminVerificationPage: React.FC = () => {
                               </button>
                               <button
                                 type="button"
-                                className="btn btn-danger btn-sm"
+                                className="btn btn-outline btn-sm"
                                 disabled={busy}
                                 onClick={() => handleReviewDoc(d.docId, 'REJECTED')}
                               >
-                                <XCircle size={13} /> Reject
+                                Reject Doc
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-sm"
+                                disabled={busy}
+                                onClick={() => handleReviewDoc(d.docId, 'REJECTED', 'REJECTED')}
+                              >
+                                <XCircle size={13} /> Reject & Flag Org
                               </button>
                             </div>
                           </td>
@@ -305,13 +376,42 @@ export const AdminUsersAndOpsPage: React.FC = () => {
     }
   };
 
+  const handleAiTriage = async (ticketId: string) => {
+    setBusy(true);
+    try {
+      const res = await apiClient.adminTriageSupportTicket(ticketId);
+      setReplyMap((m) => ({ ...m, [ticketId]: res.draftReply }));
+      showToast(`Drafted via ${res.source} (Tag: ${res.suggestedTag})`, 'info');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'AI triage failed.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResolveTicket = async (ticketId: string) => {
+    setBusy(true);
+    try {
+      await apiClient.adminResolveSupportTicket({
+        ticketId,
+        adminResponse: replyMap[ticketId] || 'Resolved by operations team.',
+        status: 'RESOLVED'
+      });
+      showToast('Ticket resolved & response queued.', 'success');
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to resolve ticket.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <PortalLayout title="Users, RFQ Oversight & Support Desk">
       {loading ? (
         <LoadingSpinner label="Loading platform records..." />
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
-          {/* Users */}
           <div className="card">
             <h3>Registered Accounts ({users.length})</h3>
             <div className="table-scroll">
@@ -360,7 +460,6 @@ export const AdminUsersAndOpsPage: React.FC = () => {
             </div>
           </div>
 
-          {/* All RFQs */}
           <div className="card">
             <h3>Platform RFQs ({rfqs.length})</h3>
             <div className="table-scroll">
@@ -392,7 +491,6 @@ export const AdminUsersAndOpsPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Support Tickets */}
           <div className="card">
             <h3>Support Tickets ({tickets.length})</h3>
             {tickets.length === 0 ? (
@@ -434,26 +532,16 @@ export const AdminUsersAndOpsPage: React.FC = () => {
                             <button
                               type="button"
                               className="btn btn-outline btn-sm"
-                              onClick={async () => {
-                                const res = await apiClient.adminTriageSupportTicket(t.ticketId);
-                                setReplyMap((m) => ({ ...m, [t.ticketId]: res.draftReply }));
-                                showToast(`Drafted via ${res.source} (Tag: ${res.suggestedTag})`, 'info');
-                              }}
+                              disabled={busy}
+                              onClick={() => handleAiTriage(t.ticketId)}
                             >
                               <Sparkles size={13} /> AI Draft
                             </button>
                             <button
                               type="button"
                               className="btn btn-primary btn-sm"
-                              onClick={async () => {
-                                await apiClient.adminResolveSupportTicket({
-                                  ticketId: t.ticketId,
-                                  adminResponse: replyMap[t.ticketId] || 'Resolved by operations team.',
-                                  status: 'RESOLVED'
-                                });
-                                showToast('Ticket resolved & response queued.', 'success');
-                                await loadAll();
-                              }}
+                              disabled={busy}
+                              onClick={() => handleResolveTicket(t.ticketId)}
                             >
                               Send & Resolve
                             </button>
@@ -498,7 +586,6 @@ export const AdminBillingLedgerPage: React.FC = () => {
   const [confirmInv, setConfirmInv] = useState<{ invoiceId: string; action: 'CONFIRM' | 'VOID' } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Expense form
   const [expDate, setExpDate] = useState(new Date().toISOString().slice(0, 10));
   const [expCat, setExpCat] = useState<Expense['category']>('OPERATIONS');
   const [expVendor, setExpVendor] = useState('');
@@ -544,6 +631,15 @@ export const AdminBillingLedgerPage: React.FC = () => {
     }
   };
 
+  const handleDownloadPdf = async (drivePdfId: string) => {
+    try {
+      const f = await apiClient.getAuthorizedFile(drivePdfId, 'INVOICE');
+      downloadBase64File(f.fileName, f.mimeType, f.base64Data);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invoice PDF download failed.', 'error');
+    }
+  };
+
   return (
     <PortalLayout title="Subscriptions, Revenue & Expense Ledger">
       {loading || !ledger ? (
@@ -569,7 +665,6 @@ export const AdminBillingLedgerPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Invoices */}
           <div className="card" style={{ marginBottom: 20 }}>
             <h3>Customer Subscription Invoices ({ledger.invoices.length})</h3>
             <div className="table-scroll">
@@ -582,6 +677,7 @@ export const AdminBillingLedgerPage: React.FC = () => {
                     <th>Total</th>
                     <th>Reference</th>
                     <th>Status</th>
+                    <th>PDF</th>
                     <th>Action</th>
                   </tr>
                 </thead>
@@ -594,6 +690,15 @@ export const AdminBillingLedgerPage: React.FC = () => {
                       <td className="mono">{formatCurrency(inv.totalAmount)}</td>
                       <td className="mono text-xs">{inv.paymentReference || '—'}</td>
                       <td><StatusBadge status={inv.status} /></td>
+                      <td>
+                        {inv.drivePdfId ? (
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDownloadPdf(inv.drivePdfId)}>
+                            <Download size={13} /> PDF
+                          </button>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
                       <td>
                         {(inv.status === 'UNPAID' || inv.status === 'PENDING_VERIFY') && (
                           <div style={{ display: 'flex', gap: 6 }}>
@@ -621,7 +726,6 @@ export const AdminBillingLedgerPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Record Expense + Expense List */}
           <div className="grid-2">
             <form className="card" onSubmit={handleRecordExpense}>
               <h3>Record Operating Expense</h3>
@@ -708,6 +812,8 @@ export const AdminBillingLedgerPage: React.FC = () => {
             setConfirmInv(null);
             showToast('Invoice updated.', 'success');
             await loadLedger();
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : 'Unable to update invoice.', 'error');
           } finally {
             setBusy(false);
           }
@@ -838,11 +944,16 @@ export const AdminAnalyticsPage: React.FC = () => {
   const [cChannel, setCChannel] = useState<Campaign['channel']>('LINKEDIN');
   const [cUtm, setCUtm] = useState('');
   const [cAud, setCAud] = useState<Campaign['targetAudience']>('BOTH');
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const res = await apiClient.adminGetAnalyticsOverview();
-    setData(res);
-  }, []);
+    try {
+      const res = await apiClient.adminGetAnalyticsOverview();
+      setData(res);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to load analytics.', 'error');
+    }
+  }, [showToast]);
 
   useEffect(() => {
     load();
@@ -878,16 +989,23 @@ export const AdminAnalyticsPage: React.FC = () => {
           className="card"
           onSubmit={async (e) => {
             e.preventDefault();
-            await apiClient.adminCreateCampaign({
-              campaignName: cName,
-              channel: cChannel,
-              utmCode: cUtm,
-              targetAudience: cAud
-            });
-            setCName('');
-            setCUtm('');
-            showToast('Campaign created.', 'success');
-            await load();
+            setBusy(true);
+            try {
+              await apiClient.adminCreateCampaign({
+                campaignName: cName,
+                channel: cChannel,
+                utmCode: cUtm,
+                targetAudience: cAud
+              });
+              setCName('');
+              setCUtm('');
+              showToast('Campaign created.', 'success');
+              await load();
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : 'Campaign creation failed.', 'error');
+            } finally {
+              setBusy(false);
+            }
           }}
         >
           <h3>Create 60–90 Day Growth Campaign</h3>
@@ -919,7 +1037,9 @@ export const AdminAnalyticsPage: React.FC = () => {
               </select>
             </div>
           </div>
-          <button type="submit" className="btn btn-primary btn-sm">Launch Tracked Campaign</button>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+            {busy ? 'Creating...' : 'Launch Tracked Campaign'}
+          </button>
         </form>
 
         <div className="card">
@@ -951,7 +1071,6 @@ export const AdminAnalyticsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Immutable Audit Trail */}
       <div className="card">
         <div className="card-header">
           <h3 style={{ margin: 0 }}>Immutable Security & Operations Audit Log (Latest 50)</h3>
