@@ -165,6 +165,16 @@ interface DraftItemRow {
   targetSupplierId?: string;
 }
 
+const emptyLineItem = (): DraftItemRow => ({
+  partId: '',
+  itemName: '',
+  quantity: 100,
+  unitOfMeasure: 'PCS',
+  targetUnitPrice: 0,
+  baselineUnitPrice: 0,
+  requestedSpecs: {}
+});
+
 export const BulkRfqBuilderPage: React.FC = () => {
   const { showToast } = useAuth();
   const navigate = useNavigate();
@@ -194,17 +204,7 @@ export const BulkRfqBuilderPage: React.FC = () => {
     } catch {
       // Ignore
     }
-    return [
-      {
-        partId: '',
-        itemName: '',
-        quantity: 100,
-        unitOfMeasure: 'PCS',
-        targetUnitPrice: 0,
-        baselineUnitPrice: 0,
-        requestedSpecs: {}
-      }
-    ];
+    return [emptyLineItem()];
   });
 
   const handleParseBom = async () => {
@@ -266,7 +266,40 @@ export const BulkRfqBuilderPage: React.FC = () => {
     }
   };
 
+  const handleClearDraft = () => {
+    try {
+      window.sessionStorage.removeItem('IND_RFQ_DRAFT_ITEMS');
+    } catch {
+      // Ignore
+    }
+    setItems([emptyLineItem()]);
+    showToast('RFQ line items reset.', 'info');
+  };
+
+  const validateClientForm = (): string | null => {
+    if (title.trim().length < 4) return 'RFQ Title must be at least 4 characters.';
+    if (deliveryLocation.trim().length < 2) return 'Delivery Location is required.';
+    if (new Date(bidDeadline).getTime() <= Date.now()) return 'Bid submission deadline must be in the future.';
+    if (new Date(targetDeliveryDate).getTime() <= Date.now()) return 'Target delivery date must be in the future.';
+    if (items.length === 0) return 'At least one BOM line item is required.';
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].itemName.trim().length < 2) {
+        return `Line item #${i + 1} requires a part or specification name.`;
+      }
+      if (!Number.isInteger(Number(items[i].quantity)) || Number(items[i].quantity) < 1) {
+        return `Line item #${i + 1} quantity must be a whole integer >= 1.`;
+      }
+    }
+    return null;
+  };
+
   const handlePublish = async (publishNow: boolean) => {
+    const clientErr = validateClientForm();
+    if (clientErr) {
+      setError(clientErr);
+      return;
+    }
+
     setError('');
     setSubmitting(true);
     try {
@@ -275,9 +308,9 @@ export const BulkRfqBuilderPage: React.FC = () => {
       );
 
       const res = await apiClient.createBulkRfq({
-        title,
+        title: title.trim(),
         category,
-        deliveryLocation,
+        deliveryLocation: deliveryLocation.trim(),
         targetDeliveryDate: new Date(targetDeliveryDate).toISOString(),
         bidDeadline: new Date(bidDeadline).toISOString(),
         attachmentDriveId,
@@ -285,7 +318,7 @@ export const BulkRfqBuilderPage: React.FC = () => {
         targetSupplierIds,
         items: items.map((it) => ({
           partId: it.partId,
-          itemName: it.itemName,
+          itemName: it.itemName.trim(),
           requestedSpecs: it.requestedSpecs,
           quantity: Number(it.quantity),
           unitOfMeasure: it.unitOfMeasure,
@@ -410,28 +443,20 @@ export const BulkRfqBuilderPage: React.FC = () => {
 
         <FileUploadBox label="Optional Technical Drawing / Spec Sheet (PDF/Image/CSV)" onFileReady={handleAttachFile} />
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '18px 0 10px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '18px 0 10px', flexWrap: 'wrap', gap: 8 }}>
           <h3 style={{ margin: 0 }}>BOM Line Items ({items.length})</h3>
-          <button
-            type="button"
-            className="btn btn-outline btn-sm"
-            onClick={() =>
-              setItems((prev) => [
-                ...prev,
-                {
-                  partId: '',
-                  itemName: '',
-                  quantity: 100,
-                  unitOfMeasure: 'PCS',
-                  targetUnitPrice: 0,
-                  baselineUnitPrice: 0,
-                  requestedSpecs: {}
-                }
-              ])
-            }
-          >
-            <Plus size={14} /> Add Line Item
-          </button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={handleClearDraft}>
+              Reset Items
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => setItems((prev) => [...prev, emptyLineItem()])}
+            >
+              <Plus size={14} /> Add Line Item
+            </button>
+          </div>
         </div>
 
         <div className="table-scroll" style={{ marginBottom: 18 }}>
@@ -562,6 +587,7 @@ export const BuyerRfqDetailPage: React.FC = () => {
   const [aiAnalysis, setAiAnalysis] = useState<{ summary: string; anomalyFlags: string[]; source: string } | null>(null);
   const [awardQuoteId, setAwardQuoteId] = useState<string | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -618,6 +644,26 @@ export const BuyerRfqDetailPage: React.FC = () => {
       setAiAnalysis(res);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Bid analysis unavailable.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmPublishDraft = async () => {
+    if (!rfqId || !detail) return;
+    setBusy(true);
+    try {
+      const currentDeadlineMs = new Date(detail.rfq.bidDeadline).getTime();
+      const nextDeadline =
+        isNaN(currentDeadlineMs) || currentDeadlineMs <= Date.now()
+          ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
+          : undefined;
+      const res = await apiClient.publishDraftRfq(rfqId, nextDeadline);
+      setPublishOpen(false);
+      showToast(`RFQ published! Invited ${res.invitedSuppliersCount} Verified OEM(s).`, 'success');
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to publish draft RFQ.', 'error');
     } finally {
       setBusy(false);
     }
@@ -707,6 +753,17 @@ export const BuyerRfqDetailPage: React.FC = () => {
 
   return (
     <PortalLayout title={`${rfq.rfqNumber} — ${rfq.title}`}>
+      {rfq.status === 'DRAFT' && (
+        <AlertBanner type="info">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <span>This RFQ is saved as a <strong>DRAFT</strong>. Publish it to invite matched Verified OEM factories.</span>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => setPublishOpen(true)}>
+              Publish & Auto-Match Verified OEMs
+            </button>
+          </div>
+        </AlertBanner>
+      )}
+
       <div className="card" style={{ marginBottom: 20 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
           <div>
@@ -722,6 +779,11 @@ export const BuyerRfqDetailPage: React.FC = () => {
             {rfq.attachmentDriveId && (
               <button type="button" className="btn btn-outline btn-sm" onClick={handleDownloadAttachment}>
                 <Download size={14} /> Spec Attachment
+              </button>
+            )}
+            {rfq.status === 'DRAFT' && (
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setPublishOpen(true)}>
+                Publish Draft
               </button>
             )}
             {rfq.status !== 'AWARDED' && rfq.status !== 'CANCELLED' && (
@@ -776,7 +838,9 @@ export const BuyerRfqDetailPage: React.FC = () => {
 
         {quotes.length === 0 ? (
           <p className="text-sm text-muted">
-            No supplier quotes submitted yet. Invited verified OEMs have received notifications.
+            {rfq.status === 'DRAFT'
+              ? 'Publish this draft RFQ to invite Verified OEM factories and begin collecting quotes.'
+              : 'No supplier quotes submitted yet. Invited verified OEMs have received notifications.'}
           </p>
         ) : (
           <div className="table-scroll">
@@ -927,6 +991,16 @@ export const BuyerRfqDetailPage: React.FC = () => {
           </button>
         </form>
       </div>
+
+      <ConfirmModal
+        open={publishOpen}
+        title="Publish Draft RFQ"
+        message="Publishing this RFQ will match and notify Verified OEM factories in this category and create a bid deadline Calendar reminder. Proceed?"
+        confirmLabel="Publish Now"
+        busy={busy}
+        onConfirm={handleConfirmPublishDraft}
+        onCancel={() => setPublishOpen(false)}
+      />
 
       <ConfirmModal
         open={Boolean(awardQuoteId)}
