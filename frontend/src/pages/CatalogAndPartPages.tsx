@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, FilePlus2, Filter, MapPin, ShieldCheck, Star } from 'lucide-react';
 import { SITE_CONFIG } from '../config/siteConfig';
@@ -65,8 +65,10 @@ export const CatalogPage: React.FC = () => {
   const [items, setItems] = useState<CatalogPart[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const requestSeqRef = useRef(0);
 
   const loadCatalog = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     setError('');
     try {
@@ -80,16 +82,23 @@ export const CatalogPage: React.FC = () => {
         verifiedOnly,
         sortBy
       });
+      if (seq !== requestSeqRef.current) return;
       setItems(res.items || []);
     } catch (err) {
+      if (seq !== requestSeqRef.current) return;
       setError(err instanceof Error ? err.message : 'Unable to load catalog.');
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [query, category, material, certification, maxMoq, maxLeadTime, verifiedOnly, sortBy]);
 
   useEffect(() => {
-    loadCatalog();
+    const timer = window.setTimeout(() => {
+      loadCatalog();
+    }, 350);
+    return () => window.clearTimeout(timer);
   }, [loadCatalog]);
 
   const handleAddToRfq = (part: CatalogPart) => {
