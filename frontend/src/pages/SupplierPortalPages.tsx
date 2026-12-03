@@ -198,6 +198,7 @@ export const SupplierCatalogPage: React.FC = () => {
   const [unitOfMeasure, setUnitOfMeasure] = useState<UnitOfMeasure>('PCS');
   const [leadTimeDays, setLeadTimeDays] = useState(14);
   const [baselineMarketPrice, setBaselineMarketPrice] = useState(0);
+  const [imageDriveId, setImageDriveId] = useState('');
   const [status, setStatus] = useState<'ACTIVE' | 'DRAFT'>('ACTIVE');
   const [specRows, setSpecRows] = useState<Array<{ key: string; val: string }>>([
     { key: 'Material', val: '' },
@@ -232,6 +233,7 @@ export const SupplierCatalogPage: React.FC = () => {
     setDescription('');
     setLeadTimeDays(14);
     setBaselineMarketPrice(0);
+    setImageDriveId('');
     setStatus('ACTIVE');
     setSpecRows([
       { key: 'Material', val: '' },
@@ -254,11 +256,25 @@ export const SupplierCatalogPage: React.FC = () => {
     setUnitOfMeasure(p.unitOfMeasure);
     setLeadTimeDays(p.leadTimeDays);
     setBaselineMarketPrice(p.baselineMarketPrice || 0);
+    setImageDriveId(p.imageDriveId || '');
     setStatus(p.status === 'DRAFT' ? 'DRAFT' : 'ACTIVE');
     const entries = Object.entries(p.specs || {});
     setSpecRows(entries.length > 0 ? entries.map(([key, val]) => ({ key, val })) : [{ key: 'Material', val: '' }]);
     setMoqTiers(p.moqTiers.length > 0 ? p.moqTiers : [{ minQty: p.moq || 100, maxQty: 9999999, unitPrice: 10 }]);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSpecUpload = async (fileData: { fileName: string; mimeType: string; base64Data: string }) => {
+    try {
+      const saved = await apiClient.uploadGeneralAttachment({
+        purpose: 'PART_SPEC',
+        ...fileData
+      });
+      setImageDriveId(saved.driveFileId);
+      showToast(`Uploaded "${saved.fileName}" to Drive Vault.`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'File upload failed.', 'error');
+    }
   };
 
   const handleSavePart = async (e: React.FormEvent) => {
@@ -288,6 +304,7 @@ export const SupplierCatalogPage: React.FC = () => {
         leadTimeDays: Number(leadTimeDays),
         baselineMarketPrice: Number(baselineMarketPrice) || 0,
         status,
+        imageDriveId: imageDriveId || undefined,
         moqTiers
       });
       showToast(partId ? 'Part updated in catalog.' : 'Part published to catalog.', 'success');
@@ -394,8 +411,14 @@ export const SupplierCatalogPage: React.FC = () => {
           <textarea className="textarea" required minLength={10} value={description} onChange={(e) => setDescription(e.target.value)} />
         </div>
 
+        <FileUploadBox
+          label="Optional Part Photo or Spec Sheet (PDF, PNG, JPG — max 4 MB)"
+          accept=".pdf,.png,.jpg,.jpeg"
+          onFileReady={handleSpecUpload}
+        />
+
         {/* Parametric Attributes */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
           <strong className="text-sm">Parametric Attributes (Material, Dimensions, Tolerance, Rating)</strong>
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="btn btn-ghost btn-sm" onClick={handleCheckSpecs}>
@@ -688,6 +711,16 @@ export const SupplierRfqBidPage: React.FC = () => {
   );
   const grandTotal = roundCurrency(itemsSubtotal + (Number(freightCost) || 0));
 
+  const handleDownloadSpec = async () => {
+    if (!rfq.attachmentDriveId) return;
+    try {
+      const f = await apiClient.getAuthorizedFile(rfq.attachmentDriveId, 'RFQ_ATTACHMENT');
+      downloadBase64File(f.fileName, f.mimeType, f.base64Data);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to download attachment.', 'error');
+    }
+  };
+
   const handleSubmitQuote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!rfqId) return;
@@ -744,14 +777,7 @@ export const SupplierRfqBidPage: React.FC = () => {
           <StatusBadge status={rfq.status} />
         </div>
         {rfq.attachmentDriveId && (
-          <button
-            type="button"
-            className="btn btn-outline btn-sm"
-            onClick={async () => {
-              const f = await apiClient.getAuthorizedFile(rfq.attachmentDriveId!, 'RFQ_ATTACHMENT');
-              downloadBase64File(f.fileName, f.mimeType, f.base64Data);
-            }}
-          >
+          <button type="button" className="btn btn-outline btn-sm" onClick={handleDownloadSpec}>
             <Download size={14} /> Download Buyer Spec Attachment
           </button>
         )}
@@ -924,10 +950,10 @@ export const SupplierVerificationPage: React.FC = () => {
     try {
       const res = await apiClient.getMyComplianceDocs();
       setDocs(res);
-    } catch {
-      // Handled gracefully
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to load compliance documents.', 'error');
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     loadDocs();
@@ -954,6 +980,15 @@ export const SupplierVerificationPage: React.FC = () => {
       showToast(err instanceof Error ? err.message : 'Upload failed.', 'error');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleDownloadKyc = async (driveFileId: string) => {
+    try {
+      const f = await apiClient.getAuthorizedFile(driveFileId, 'KYC_DOC');
+      downloadBase64File(f.fileName, f.mimeType, f.base64Data);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to download document.', 'error');
     }
   };
 
@@ -1026,10 +1061,7 @@ export const SupplierVerificationPage: React.FC = () => {
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
-                        onClick={async () => {
-                          const f = await apiClient.getAuthorizedFile(d.driveFileId, 'KYC_DOC');
-                          downloadBase64File(f.fileName, f.mimeType, f.base64Data);
-                        }}
+                        onClick={() => handleDownloadKyc(d.driveFileId)}
                       >
                         <Download size={14} /> File
                       </button>
@@ -1104,6 +1136,8 @@ export const SupplierSettingsPage: React.FC = () => {
   const [capacity, setCapacity] = useState(supplierProfile?.factoryCapacityDesc || '');
   const [avgLead, setAvgLead] = useState(supplierProfile?.leadTimeAvgDays || 14);
   const [minOrder, setMinOrder] = useState(supplierProfile?.minOrderValueUsd || 500);
+  const [currPw, setCurrPw] = useState('');
+  const [newPw, setNewPw] = useState('');
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [payRefs, setPayRefs] = useState<Record<string, string>>({});
   const [selectedPlan, setSelectedPlan] = useState<PlanTier>('PRO');
@@ -1147,10 +1181,52 @@ export const SupplierSettingsPage: React.FC = () => {
     }
   };
 
+  const handlePasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await apiClient.changePassword(currPw, newPw);
+      setCurrPw('');
+      setNewPw('');
+      showToast('Password updated cleanly.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Password change failed.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSubmitPayRef = async (invoiceId: string) => {
+    const ref = payRefs[invoiceId] || '';
+    if (!ref.trim()) {
+      showToast('Please enter your bank transfer reference.', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      await apiClient.submitPaymentReference(invoiceId, ref);
+      showToast('Reference submitted for verification.', 'success');
+      await loadMeta();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Submission failed.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDownloadInvoice = async (drivePdfId: string) => {
+    try {
+      const f = await apiClient.getAuthorizedFile(drivePdfId, 'INVOICE');
+      downloadBase64File(f.fileName, f.mimeType, f.base64Data);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invoice download failed.', 'error');
+    }
+  };
+
   const referralUrl = `${window.location.origin}${window.location.pathname}#/?ref=${refStats?.referralCode || user?.referralCode || ''}`;
 
   return (
-    <PortalLayout title="Factory Profile, Billing & Referrals">
+    <PortalLayout title="Factory Profile, Security & Billing">
       <div className="grid-2" style={{ marginBottom: 20 }}>
         <form className="card" onSubmit={handleSave}>
           <h3>Factory Capabilities</h3>
@@ -1179,17 +1255,32 @@ export const SupplierSettingsPage: React.FC = () => {
           <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>Save Factory Profile</button>
         </form>
 
-        <div className="card">
-          <h3>OEM Partner Referrals</h3>
-          <p className="text-xs text-muted">Share your referral link with industrial buyers or peer factories:</p>
-          <div className="mono text-xs" style={{ background: 'var(--bg-subtle)', padding: 10, borderRadius: 'var(--radius-sm)', wordBreak: 'break-all', marginBottom: 10 }}>
-            {referralUrl}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          <form className="card" onSubmit={handlePasswordChange}>
+            <h3>Security & Password Rotation</h3>
+            <div className="form-group">
+              <label className="form-label">Current Password</label>
+              <input type="password" className="input" required value={currPw} onChange={(e) => setCurrPw(e.target.value)} />
+            </div>
+            <div className="form-group">
+              <label className="form-label">New Password</label>
+              <input type="password" className="input" required minLength={8} value={newPw} onChange={(e) => setNewPw(e.target.value)} />
+            </div>
+            <button type="submit" className="btn btn-outline btn-sm" disabled={busy}>Update Password</button>
+          </form>
+
+          <div className="card">
+            <h3>OEM Partner Referrals</h3>
+            <p className="text-xs text-muted">Share your referral link with industrial buyers or peer factories:</p>
+            <div className="mono text-xs" style={{ background: 'var(--bg-subtle)', padding: 10, borderRadius: 'var(--radius-sm)', wordBreak: 'break-all', marginBottom: 10 }}>
+              {referralUrl}
+            </div>
+            <p className="text-xs">
+              Signups: <strong className="mono">{refStats?.signupsReferred ?? 0}</strong> · Paid:{' '}
+              <strong className="mono">{refStats?.paidConversions ?? 0}</strong>
+            </p>
+            <ShareWidget title="Source direct from our OEM Factory on IndustroLink™" url={referralUrl} />
           </div>
-          <p className="text-xs">
-            Signups: <strong className="mono">{refStats?.signupsReferred ?? 0}</strong> · Paid:{' '}
-            <strong className="mono">{refStats?.paidConversions ?? 0}</strong>
-          </p>
-          <ShareWidget title="Source direct from our OEM Factory on IndustroLink™" url={referralUrl} />
         </div>
       </div>
 
@@ -1258,11 +1349,8 @@ export const SupplierSettingsPage: React.FC = () => {
                           <button
                             type="button"
                             className="btn btn-outline btn-sm"
-                            onClick={async () => {
-                              await apiClient.submitPaymentReference(inv.invoiceId, payRefs[inv.invoiceId] || '');
-                              showToast('Reference submitted.', 'success');
-                              await loadMeta();
-                            }}
+                            disabled={busy}
+                            onClick={() => handleSubmitPayRef(inv.invoiceId)}
                           >
                             Submit
                           </button>
@@ -1276,10 +1364,7 @@ export const SupplierSettingsPage: React.FC = () => {
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
-                          onClick={async () => {
-                            const f = await apiClient.getAuthorizedFile(inv.drivePdfId, 'INVOICE');
-                            downloadBase64File(f.fileName, f.mimeType, f.base64Data);
-                          }}
+                          onClick={() => handleDownloadInvoice(inv.drivePdfId)}
                         >
                           <Download size={14} /> PDF
                         </button>
