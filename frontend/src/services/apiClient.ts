@@ -278,6 +278,12 @@ export const apiClient = {
     }>;
   }) => invokeAction<{ rfq: RfqSummary; invitedSuppliersCount: number }>('createBulkRfq', payload),
 
+  publishDraftRfq: (rfqId: string, bidDeadline?: string) =>
+    invokeAction<{ rfqId: string; status: string; invitedSuppliersCount: number }>('publishDraftRfq', {
+      rfqId,
+      bidDeadline
+    }),
+
   getBuyerRfqs: () => invokeAction<RfqSummary[]>('getBuyerRfqs', {}),
   getSupplierRfqs: () => invokeAction<RfqSummary[]>('getSupplierRfqs', {}),
   getRfqDetail: (rfqId: string) => invokeAction<RfqDetailResponse>('getRfqDetail', { rfqId }),
