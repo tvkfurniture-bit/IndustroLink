@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -51,7 +51,7 @@ export const PublicLayout: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
+    <div style={{ minHeight: '100dvh', display: 'flex', flexDirection: 'column' }}>
       <header className="site-header">
         <div className="container header-inner">
           <Link to="/" className="brand-logo" onClick={() => setMobileOpen(false)}>
@@ -285,7 +285,23 @@ export const PublicLayout: React.FC<{ children: React.ReactNode }> = ({ children
 export const PortalLayout: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => {
   const { user, organization, notifications, unreadCount, markNotificationRead, logout } = useAuth();
   const [notifOpen, setNotifOpen] = useState(false);
+  const [isMobilePortal, setIsMobilePortal] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 1024px)').matches : false
+  );
+  const [portalMenuOpen, setPortalMenuOpen] = useState(false);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => {
+      setIsMobilePortal(e.matches);
+      if (!e.matches) setPortalMenuOpen(false);
+    };
+    setIsMobilePortal(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   const handleLogout = async () => {
     await logout();
@@ -318,44 +334,79 @@ export const PortalLayout: React.FC<{ title: string; children: React.ReactNode }
           { to: '/buyer/settings', label: 'Profile & Billing', icon: Settings }
         ];
 
+  const showSidebarNav = !isMobilePortal || portalMenuOpen;
+
   return (
     <div className="portal-shell">
       <aside className="portal-sidebar" aria-label="Portal sidebar">
-        <Link to="/" style={{ textDecoration: 'none' }}>
-          <BrandMark darkText={false} />
-        </Link>
-
-        <nav style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <NavLink key={item.to} to={item.to} className="portal-nav-item">
-                <Icon size={17} />
-                <span>{item.label}</span>
-              </NavLink>
-            );
-          })}
-        </nav>
-
-        <div style={{ borderTop: '1px solid #334155', paddingTop: 14 }}>
-          <div className="text-xs" style={{ color: '#94A3B8', marginBottom: 8 }}>
-            Signed in as <strong style={{ color: '#FFFFFF' }}>{user?.fullName}</strong>
-          </div>
-          <button
-            type="button"
-            className="btn btn-outline btn-sm"
-            style={{ width: '100%', background: 'transparent', color: '#E2E8F0', borderColor: '#475569' }}
-            onClick={handleLogout}
-          >
-            <LogOut size={14} /> Sign Out
-          </button>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+          <Link to="/" style={{ textDecoration: 'none' }} onClick={() => setPortalMenuOpen(false)}>
+            <BrandMark darkText={false} />
+          </Link>
+          {isMobilePortal && (
+            <button
+              type="button"
+              aria-label="Toggle portal navigation"
+              aria-expanded={portalMenuOpen}
+              onClick={() => setPortalMenuOpen((v) => !v)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                minWidth: 44,
+                minHeight: 44,
+                background: 'rgba(255, 255, 255, 0.1)',
+                color: '#FFFFFF',
+                border: '1px solid rgba(255, 255, 255, 0.22)',
+                borderRadius: 'var(--radius-sm)',
+                cursor: 'pointer'
+              }}
+            >
+              {portalMenuOpen ? <X size={20} /> : <Menu size={20} />}
+            </button>
+          )}
         </div>
+
+        {showSidebarNav && (
+          <>
+            <nav style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    className="portal-nav-item"
+                    onClick={() => setPortalMenuOpen(false)}
+                  >
+                    <Icon size={17} />
+                    <span>{item.label}</span>
+                  </NavLink>
+                );
+              })}
+            </nav>
+
+            <div style={{ borderTop: '1px solid #334155', paddingTop: 14, width: '100%' }}>
+              <div className="text-xs" style={{ color: '#94A3B8', marginBottom: 8 }}>
+                Signed in as <strong style={{ color: '#FFFFFF' }}>{user?.fullName}</strong>
+              </div>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                style={{ width: '100%', background: 'transparent', color: '#E2E8F0', borderColor: '#475569' }}
+                onClick={handleLogout}
+              >
+                <LogOut size={14} /> Sign Out
+              </button>
+            </div>
+          </>
+        )}
       </aside>
 
       <div className="portal-main">
         <header className="portal-topbar">
-          <div>
-            <h2 style={{ margin: 0, fontSize: '1.2rem' }}>{title}</h2>
+          <div style={{ minWidth: 0 }}>
+            <h2 style={{ margin: 0, fontSize: '1.15rem' }}>{title}</h2>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
               <span className="text-xs text-muted">{organization?.orgName}</span>
               <VerificationBadge status={organization?.verificationStatus} />
@@ -363,7 +414,7 @@ export const PortalLayout: React.FC<{ title: string; children: React.ReactNode }
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, position: 'relative' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <Link to="/catalog" className="btn btn-outline btn-sm">
               Public Catalog
             </Link>
@@ -372,8 +423,8 @@ export const PortalLayout: React.FC<{ title: string; children: React.ReactNode }
               type="button"
               className="btn btn-outline btn-sm"
               aria-label="Open notifications"
+              aria-expanded={notifOpen}
               onClick={() => setNotifOpen((v) => !v)}
-              style={{ position: 'relative' }}
             >
               <Bell size={16} />
               {unreadCount > 0 && (
@@ -390,25 +441,35 @@ export const PortalLayout: React.FC<{ title: string; children: React.ReactNode }
               <div
                 className="card"
                 style={{
-                  position: 'absolute',
-                  top: '110%',
-                  right: 0,
-                  width: 340,
-                  maxWidth: '90vw',
-                  zIndex: 60,
+                  position: 'fixed',
+                  top: 72,
+                  right: 14,
+                  width: 'min(360px, calc(100vw - 28px))',
+                  zIndex: 75,
                   boxShadow: 'var(--shadow-lg)',
+                  background: 'rgba(255, 255, 255, 0.96)',
                   padding: 14
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                   <strong className="text-sm">Notifications</strong>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => markNotificationRead()}
-                  >
-                    <CheckCheck size={14} /> Mark read
-                  </button>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => markNotificationRead()}
+                    >
+                      <CheckCheck size={14} /> Mark read
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      aria-label="Close notifications"
+                      onClick={() => setNotifOpen(false)}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
                 </div>
                 {notifications.length === 0 ? (
                   <p className="text-xs text-muted">No notifications yet.</p>
